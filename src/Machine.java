@@ -105,18 +105,40 @@ final class Machine {
             if (Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
             if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
             require(c >= 'A' && c <= 'Z', "Машина принимает только буквы A–Z. Пробелы и переносы допустимы.");
-            step(windows);
-            int contact = entry.indexOf(plugs.charAt(c - 'A'));
-            for (int j = wheels.length - 1; j >= 0; j--)
-                contact = wheels[j].pass(contact, windows[j] - rings[j], false);
-            contact = reflector.charAt(contact) - 'A';
-            for (int j = 0; j < wheels.length; j++)
-                contact = wheels[j].pass(contact, windows[j] - rings[j], true);
-            output.append(plugs.charAt(entry.charAt(contact) - 'A'));
+            output.append(press(c, windows, null));
         }
+        return new Result(output.toString(), letters(windows));
+    }
+
+    static String letters(int[] windows) {
         StringBuilder end = new StringBuilder();
         for (int window : windows) end.append(ABC.charAt(window));
-        return new Result(output.toString(), end.toString());
+        return end.toString();
+    }
+
+    // One physical keystroke. Both the batch API and the instrument use this path.
+    char press(char c, int[] windows, java.util.List<String> trace) {
+        step(windows);
+        char plugged = plugs.charAt(c - 'A');
+        int contact = entry.indexOf(plugged);
+        if (trace != null) trace.add("" + c + " → " + plugged + " → " + ABC.charAt(contact));
+        StringBuilder path = trace == null ? null : new StringBuilder();
+        for (int j = wheels.length - 1; j >= 0; j--) {
+            contact = wheels[j].pass(contact, windows[j] - rings[j], false);
+            if (path != null) path.append(ABC.charAt(contact));
+        }
+        if (trace != null) { trace.add(path.toString()); path.setLength(0); }
+        contact = reflector.charAt(contact) - 'A';
+        if (trace != null) trace.add(String.valueOf(ABC.charAt(contact)));
+        for (int j = 0; j < wheels.length; j++) {
+            contact = wheels[j].pass(contact, windows[j] - rings[j], true);
+            if (path != null) path.append(ABC.charAt(contact));
+        }
+        if (trace != null) trace.add(path.toString());
+        char end = entry.charAt(contact);
+        char out = plugs.charAt(end - 'A');
+        if (trace != null) trace.add(end + " → " + out);
+        return out;
     }
 
     private void step(int[] windows) {

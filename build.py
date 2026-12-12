@@ -65,6 +65,8 @@ def main():
         compile_java(ROOT / "test", tests, "-cp", classes)
         subprocess.run([tool("java"), "-cp", os.pathsep.join(map(str, (classes, tests))),
                         "MachineTest"], check=True)
+        subprocess.run([tool("java"), "-Djava.awt.headless=true", "-cp",
+                        os.pathsep.join(map(str, (classes, tests))), "InstrumentTest"], check=True)
         jars = stage / "jars"
         jars.mkdir()
         subprocess.run([tool("jar"), "--create", "--file", jars / jar.name,

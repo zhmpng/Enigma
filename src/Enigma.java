@@ -1,184 +1,334 @@
 import java.awt.*;
+import java.awt.event.*;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
-import javax.swing.text.JTextComponent;
+import javax.swing.border.*;
+import javax.swing.event.*;
 
 public final class Enigma extends JPanel {
-    private static final String[] ROMAN = {"I","II","III","IV","V","VI","VII","VIII"};
-    private final JComboBox<Machine.Model> model = new JComboBox<>(Machine.Model.values());
-    private final List<JComboBox<String>> rotors = new ArrayList<>();
-    private final JPanel rotorRow = row();
-    private final JTextField rings = new JTextField(6), windows = new JTextField(6);
-    private final JComboBox<String> thin = new JComboBox<>(new String[]{"B", "C"});
-    private final JTextField wiring = new JTextField(26);
-    private final JLabel wiringLabel = new JLabel();
-    private final JPanel reflectorBox = new JPanel(new BorderLayout());
-    private final JTextArea input = new JTextArea(5, 50), output = new JTextArea(5, 50);
-    private final JButton run = new JButton("Преобразовать"), reuse = new JButton("Результат во ввод");
-    private final JLabel status = new JLabel(" ");
-    private final Color accent = new Color(32, 90, 75);
+    static final Color BG=new Color(235,232,222), PAPER=new Color(249,247,237),
+            INK=new Color(41,49,43), MUTED=new Color(86,92,81), LINE=new Color(192,190,173);
+    private static final String[] ROMAN={"I","II","III","IV","V","VI","VII","VIII"};
+    private record Key(Machine.Model model,List<String> order,String rings,String start,String reflector,String plugs) {
+        Machine make() { return new Machine(model,order.toArray(String[]::new),rings,start,reflector,plugs); }
+        Key wired(String pairs) { return new Key(model,order,rings,start,reflector,pairs); }
+    }
+    private record Stroke(Machine machine,String before,String after,char input,char output) {}
+    private final List<Stroke> tape=new ArrayList<>();
+    private final Instrument instrument;
+    private final JTextArea input=new JTextArea(), output=new JTextArea();
+    private final JButton reuse=button("Вывод во ввод"), clear=button("Очистить");
+    private final JLabel inputCount=label("0",12), outputCount=label("0",12);
+    private final JLabel state=label(" ",12), notice=label(" ",13);
+    private final Signal signal=new Signal();
+    private final JToggleButton kd=new JToggleButton("KD"), m4=new JToggleButton("M4");
+    private Key key;
+    private Machine machine;
+    private String position;
+    private boolean suppress;
 
     Enigma() {
-        super(new BorderLayout(0, 14));
-        setBorder(new EmptyBorder(20, 24, 18, 24));
-        var settings = new JPanel();
-        settings.setLayout(new BoxLayout(settings, BoxLayout.Y_AXIS));
-        JPanel heading = row();
-        var title = new JLabel("Энигма");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 30f));
-        heading.add(title);
-        heading.add(Box.createHorizontalStrut(18));
-        heading.add(field("Модель", model));
-        settings.add(heading);
-        settings.add(Box.createVerticalStrut(10));
-        JPanel key = row();
-        key.add(field("Роторы слева направо", rotorRow));
-        key.add(field("Кольца", rings));
-        key.add(field("Стартовые окна", windows));
-        reflectorBox.add(field("Рефлектор", thin));
-        key.add(reflectorBox);
-        settings.add(key);
-        var connections = new JPanel(new BorderLayout(0, 4));
-        connections.setBorder(new EmptyBorder(9, 4, 0, 4));
-        wiringLabel.setLabelFor(wiring);
-        connections.add(wiringLabel, BorderLayout.NORTH);
-        connections.add(wiring);
-        settings.add(connections);
-        add(settings, BorderLayout.NORTH);
+        super(new BorderLayout(0,12));
+        setBackground(BG);
+        setBorder(new EmptyBorder(15,22,12,22));
+        instrument=new Instrument(this::type,this::turn,this::patch);
+        var header=transparent(new BorderLayout());
+        var title=new JLabel("Энигма");
+        title.setFont(new Font(Font.SERIF,Font.BOLD,37)); title.setForeground(INK);
+        header.add(title,BorderLayout.WEST);
+        var actions=transparent(new FlowLayout(FlowLayout.RIGHT,6,6));
+        actions.add(label("Модель",13));
+        var group=new ButtonGroup();
+        for (var b:List.of(kd,m4)) { group.add(b); actions.add(b); }
+        var config=button("Настройки ключа"); actions.add(config);
+        config.addActionListener(e->settings());
+        header.add(actions,BorderLayout.EAST);
+        header.setBorder(new MatteBorder(0,0,1,0,LINE));
+        add(header,BorderLayout.NORTH);
 
-        var messages = new JPanel(new GridLayout(2, 1, 0, 12));
-        messages.add(editor("Сообщение  ·  A–Z", input));
-        messages.add(editor("Результат", output));
+        var body=transparent(new GridBagLayout());
+        var cell=new GridBagConstraints();
+        cell.gridy=0; cell.fill=GridBagConstraints.BOTH; cell.weighty=1; cell.weightx=.63;
+        instrument.setPreferredSize(new Dimension(560,627));
+        instrument.setMinimumSize(new Dimension(300,360));
+        body.add(instrument,cell);
+        cell.gridx=1; cell.weightx=.37; cell.insets=new Insets(0,18,0,0);
+        var desk=transparent(new BorderLayout(0,10));
+        desk.setPreferredSize(new Dimension(335,600));
+        desk.setMinimumSize(new Dimension(250,360));
+        var slips=transparent(new GridLayout(2,1,0,12));
+        slips.add(slip("Ввод",input,inputCount,clear)); slips.add(slip("Вывод",output,outputCount,reuse));
         output.setEditable(false);
-        add(messages);
+        desk.add(slips); desk.add(signal,BorderLayout.SOUTH);
+        body.add(desk,cell);
+        add(body);
 
-        var controls = new JPanel(new BorderLayout(0, 4));
-        JPanel buttons = row();
-        buttons.add(run);
-        buttons.add(reuse);
-        controls.add(buttons, BorderLayout.NORTH);
-        controls.add(status);
-        add(controls, BorderLayout.SOUTH);
+        var footer=transparent(new BorderLayout(12,0));
+        footer.setBorder(new CompoundBorder(new MatteBorder(1,0,0,0,LINE),new EmptyBorder(7,2,0,2)));
+        state.setPreferredSize(new Dimension(135,18)); state.setHorizontalAlignment(SwingConstants.RIGHT);
+        footer.add(notice); footer.add(state,BorderLayout.EAST);
+        add(footer,BorderLayout.SOUTH);
 
-        run.addActionListener(e -> transform());
-        reuse.addActionListener(e -> {
-            String result = output.getText();
-            input.setText(result);
-            input.requestFocusInWindow();
+        input.getDocument().addDocumentListener(new DocumentListener(){
+            public void insertUpdate(DocumentEvent e) { edited(); }
+            public void removeUpdate(DocumentEvent e) { edited(); }
+            public void changedUpdate(DocumentEvent e) { edited(); }
         });
-        thin.addActionListener(e -> invalidateResult());
-        for (var field : List.of(wiring, rings, windows, input)) watch(field);
-        model.addActionListener(e -> configure());
-        configure();
-    }
-
-    private static JPanel row() {
-        return new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 2));
-    }
-
-    private static JPanel field(String caption, JComponent control) {
-        var box = new JPanel(new BorderLayout(0, 3));
-        var label = new JLabel(caption);
-        label.setLabelFor(control);
-        box.add(label, BorderLayout.NORTH);
-        box.add(control);
-        return box;
-    }
-
-    private static JPanel editor(String caption, JTextArea area) {
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 17));
-        area.setMargin(new Insets(8, 10, 8, 10));
-        var box = field(caption, new JScrollPane(area));
-        area.getAccessibleContext().setAccessibleName(caption);
-        return box;
-    }
-
-    private void configure() {
-        boolean naval = model.getSelectedItem() == Machine.Model.M4;
-        rotorRow.removeAll();
-        rotors.clear();
-        if (naval) addRotor(new String[]{"Beta","Gamma"}, "Beta");
-        var choices = java.util.Arrays.copyOf(ROMAN, naval ? 8 : 6);
-        for (String wheel : (naval ? new String[]{"II","IV","I"} : new String[]{"I","II","III"}))
-            addRotor(choices, wheel);
-        reflectorBox.setVisible(naval);
-        thin.setSelectedIndex(0);
-        rings.setText(naval ? "AAAV" : "AAA");
-        windows.setText(naval ? "VJNA" : "AAA");
-        wiringLabel.setText(naval ? "Коммутационная панель · пары букв"
-                                  : "Рефлектор UKW-D · 13 пар, фиксированная BO (нотация BP)");
-        wiring.setText(naval ? "AT BL DF GJ HM NW OP QY RZ VX" : Machine.KD_PAIRS);
-        invalidateResult();
-        revalidate();
-        repaint();
-    }
-
-    private void addRotor(String[] choices, String selected) {
-        var rotor = new JComboBox<>(choices);
-        rotor.setSelectedItem(selected);
-        rotor.getAccessibleContext().setAccessibleName("Ротор " + (rotors.size() + 1) + " слева");
-        rotor.addActionListener(e -> invalidateResult());
-        rotorRow.add(rotor);
-        rotors.add(rotor);
-    }
-
-    private void watch(JTextComponent field) {
-        field.getDocument().addDocumentListener(new DocumentListener() {
-            public void insertUpdate(DocumentEvent e) { invalidateResult(); }
-            public void removeUpdate(DocumentEvent e) { invalidateResult(); }
-            public void changedUpdate(DocumentEvent e) { invalidateResult(); }
+        input.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) {
+                char c=latinKey(e);
+                if (c!=0) { if (instrument.hold(c)) type(c); e.consume(); }
+            }
+            @Override public void keyTyped(KeyEvent e) { if (latinKey(e)!=0) e.consume(); }
+            @Override public void keyReleased(KeyEvent e) {
+                if (e.getKeyCode()>=KeyEvent.VK_A && e.getKeyCode()<=KeyEvent.VK_Z)
+                    instrument.release((char)e.getKeyCode());
+            }
+            private char latinKey(KeyEvent e) {
+                if (e.isMetaDown() || e.isControlDown() || e.isAltDown()) return 0;
+                char c=Character.toUpperCase(e.getKeyChar());
+                return c>='A' && c<='Z' ? c : 0;
+            }
         });
+        input.addFocusListener(new FocusAdapter() {
+            @Override public void focusLost(FocusEvent e) { instrument.releaseAll(); }
+        });
+        clear.addActionListener(e->{ input.setText(""); resetTape(); edited(); input.requestFocusInWindow(); });
+        reuse.addActionListener(e->reverse());
+        kd.addActionListener(e->load(defaults(Machine.Model.KD)));
+        m4.addActionListener(e->load(defaults(Machine.Model.M4)));
+        load(defaults(Machine.Model.M4));
     }
 
-    private void invalidateResult() {
-        output.setText("");
-        reuse.setEnabled(false);
-        status.setForeground(UIManager.getColor("Label.foreground"));
-        status.setText("Каждое сообщение начинается со стартовых окон.");
+    private static Key defaults(Machine.Model model) {
+        if (model==Machine.Model.KD) return new Key(model,List.of("I","II","III"),"AAA","AAA",Machine.KD_PAIRS,"");
+        return new Key(model,List.of("Beta","II","IV","I"),"AAAV","VJNA","B","AT BL DF GJ HM NW OP QY RZ VX");
     }
 
-    private void transform() {
-        var selected = (Machine.Model) model.getSelectedItem();
-        boolean naval = selected == Machine.Model.M4;
-        try {
-            String[] order = rotors.stream().map(r -> (String) r.getSelectedItem()).toArray(String[]::new);
-            var machine = new Machine(selected, order, rings.getText().strip(), windows.getText().strip(),
-                    naval ? (String) thin.getSelectedItem() : wiring.getText(), naval ? wiring.getText() : "");
-            var result = machine.process(input.getText());
-            if (result.text().isEmpty()) throw new IllegalArgumentException("Введите сообщение из букв A–Z.");
-            output.setText(result.text());
-            output.setCaretPosition(0);
-            reuse.setEnabled(true);
-            status.setForeground(accent);
-            status.setText("Обработано букв: " + result.text().length() + "     Окна после сообщения: " + result.windows());
-        } catch (IllegalArgumentException ex) {
-            invalidateResult();
-            status.setForeground(new Color(160, 49, 37));
-            status.setText(ex.getMessage());
+    private static JPanel transparent(LayoutManager layout) {
+        var p=new JPanel(layout); p.setOpaque(false); return p;
+    }
+    private static JLabel label(String s,int size) {
+        var l=new JLabel(s); l.setFont(new Font(Font.SANS_SERIF,Font.PLAIN,size)); l.setForeground(MUTED); return l;
+    }
+    private static JButton button(String name) {
+        var b=new JButton(name); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)); return b;
+    }
+
+    private JPanel slip(String title,JTextArea area,JLabel count,JButton action) {
+        var paper=new JPanel(new BorderLayout(0,8));
+        paper.setBackground(PAPER);
+        paper.setBorder(new CompoundBorder(new LineBorder(LINE),new EmptyBorder(13,15,12,15)));
+        var heading=transparent(new BorderLayout());
+        var name=new JLabel(title);
+        name.setForeground(INK); name.setFont(new Font(Font.SERIF,Font.BOLD,24)); name.setLabelFor(area);
+        count.setHorizontalAlignment(SwingConstants.RIGHT); count.setPreferredSize(new Dimension(95,18));
+        heading.add(name); heading.add(count,BorderLayout.EAST);
+        heading.setBorder(new CompoundBorder(new MatteBorder(0,0,1,0,LINE),new EmptyBorder(0,0,6,0)));
+        paper.add(heading,BorderLayout.NORTH);
+        area.getAccessibleContext().setAccessibleName(title);
+        area.setBackground(PAPER); area.setForeground(INK); area.setCaretColor(INK);
+        area.setFont(new Font(Font.MONOSPACED,Font.PLAIN,20));
+        area.setLineWrap(true); area.setWrapStyleWord(false);
+        var scroll=new JScrollPane(area);
+        scroll.setBorder(null); scroll.getViewport().setBackground(PAPER); paper.add(scroll);
+        var tools=transparent(new BorderLayout());
+        tools.add(label(title.equals("Ввод")?"Латиница A–Z":"",11),BorderLayout.WEST);
+        tools.add(action,BorderLayout.EAST);
+        paper.add(tools,BorderLayout.SOUTH);
+        return paper;
+    }
+
+    private static final class Signal extends JPanel {
+        private final JLabel[] values=new JLabel[5];
+        private final Timer pulse;
+        private int active;
+        Signal() {
+            super(new GridLayout(6,1,0,3));
+            setBorder(new EmptyBorder(11,14,12,14)); setBackground(new Color(44,53,47));
+            var title=label("Путь сигнала",17); title.setForeground(PAPER);
+            title.setFont(new Font(Font.SERIF,Font.BOLD,19)); add(title);
+            String[] labels={"Клавиша → вход","Роторы ←","Рефлектор","Роторы →","Выход → лампа"};
+            for (int i=0;i<5;i++) {
+                var row=transparent(new BorderLayout());
+                var label=label(labels[i],12); label.setForeground(new Color(199,203,185)); row.add(label,BorderLayout.WEST);
+                values[i]=new JLabel("—"); values[i].setFont(new Font(Font.MONOSPACED,Font.BOLD,13));
+                values[i].setHorizontalAlignment(SwingConstants.RIGHT); row.add(values[i]); add(row);
+            }
+            pulse=new Timer(48,e->{ active++; shade(); if (active>=5) ((Timer)e.getSource()).stop(); });
+        }
+        void showTrace(List<String> path) {
+            pulse.stop(); active=path.isEmpty()?5:0;
+            for (int i=0;i<5;i++) {
+                String value=path.isEmpty()?"—":path.get(i);
+                if (!path.isEmpty() && (i==1 || i==3)) value=String.join(" · ",value.split(""));
+                values[i].setText(value);
+            }
+            shade(); if (!path.isEmpty()) pulse.start();
+        }
+        private void shade() {
+            for (int i=0;i<5;i++) values[i].setForeground(i==active?new Color(255,200,101):PAPER);
+        }
+        @Override public void removeNotify() { pulse.stop(); super.removeNotify(); }
+    }
+
+    private void resetTape() { tape.clear(); position=key.start; }
+    private void load(Key next) {
+        key=next; machine=key.make();
+        kd.setSelected(key.model==Machine.Model.KD); m4.setSelected(!kd.isSelected());
+        instrument.configure(key.model.name(),key.order.toArray(String[]::new));
+        instrument.panel.setPairs(key.plugs);
+        resetTape(); edited();
+    }
+    private void patch(String pairs) {
+        key=key.wired(pairs); machine=key.make();
+        idle("Панель переключена. Новый ключ действует со следующей буквы.");
+    }
+    private void turn(int wheel,int delta) {
+        String before=position;
+        char[] chars=position.toCharArray();
+        chars[wheel]=(char)('A'+Math.floorMod(chars[wheel]-'A'+delta,26));
+        position=new String(chars);
+        clear.setEnabled(true);
+        signal.showTrace(List.of());
+        instrument.display(position,(char)0,(char)0,before);
+        status("Ротор переставлен вручную.",false);
+    }
+    private void idle(String message) {
+        signal.showTrace(List.of());
+        instrument.display(position,(char)0,(char)0,position);
+        status(message,false);
+    }
+    private void status(String message,boolean error) {
+        state.setText("Окна   "+position);
+        notice.setForeground(error?new Color(151,57,38):MUTED);
+        notice.setText(message);
+        notice.setToolTipText(message);
+    }
+
+    private void type(char c) {
+        input.replaceSelection(String.valueOf(c));
+        input.requestFocusInWindow();
+    }
+    private static String normalize(String s) {
+        var out=new StringBuilder();
+        for (int i=0;i<s.length();i++) {
+            char c=s.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
+            if (c>='a' && c<='z') c-='a'-'A';
+            if (c<'A' || c>'Z') throw new IllegalArgumentException("Для ввода используйте латинские буквы A–Z.");
+            out.append(c);
+        }
+        return out.toString();
+    }
+    private Stroke strike(Machine config,String start,char c,List<String> path) {
+        int[] w=start.chars().map(k->k-'A').toArray();
+        char out=config.press(c,w,path);
+        return new Stroke(config,start,Machine.letters(w),c,out);
+    }
+    private void edited() {
+        if (suppress) return;
+        String raw=input.getText();
+        clear.setEnabled(!raw.isEmpty() || !position.equals(key.start));
+        String text;
+        try { text=normalize(raw); }
+        catch (IllegalArgumentException ex) {
+            output.setText(""); inputCount.setText("—"); outputCount.setText("—"); reuse.setEnabled(false);
+            signal.showTrace(List.of()); instrument.display(position,(char)0,(char)0,position);
+            status(ex.getMessage(),true); return;
+        }
+        int keep=0;
+        while (keep<text.length() && keep<tape.size() && tape.get(keep).input==text.charAt(keep)) keep++;
+        if (keep<tape.size()) {
+            position=tape.get(keep).before;
+            tape.subList(keep,tape.size()).clear();
+        }
+        var path=new ArrayList<String>();
+        for (int i=keep;i<text.length();i++) {
+            var stroke=strike(machine,position,text.charAt(i),i==text.length()-1?path:null);
+            tape.add(stroke); position=stroke.after;
+        }
+        render(path);
+    }
+
+    private void render(List<String> path) {
+        var out=new StringBuilder(tape.size());
+        for (var stroke:tape) out.append(stroke.output);
+        output.setText(out.toString());
+        String n="Букв: "+tape.size();
+        inputCount.setText(n); outputCount.setText(n); reuse.setEnabled(!tape.isEmpty());
+        if (tape.isEmpty()) {
+            idle(key.model==Machine.Model.M4?"Нажмите клавишу или перетащите штекер между гнёздами.":"Нажмите клавишу машины или введите текст.");
+        } else {
+            var last=tape.get(tape.size()-1);
+            if (path.isEmpty()) {
+                path=new ArrayList<>();
+                strike(last.machine,last.before,last.input,path);
+            }
+            signal.showTrace(path); instrument.display(position,last.output,last.input,last.before);
+            status("Последнее нажатие   "+last.input+" → "+last.output,false);
+        }
+    }
+
+    private void reverse() {
+        // Replay the exact key and windows of each stroke, including mid-message repatching.
+        var prior=List.copyOf(tape);
+        var path=new ArrayList<String>();
+        String cipher=output.getText();
+        suppress=true;
+        try { input.setText(cipher); } finally { suppress=false; }
+        tape.clear();
+        for (int i=0;i<prior.size();i++) {
+            var stroke=prior.get(i);
+            tape.add(strike(stroke.machine,stroke.before,stroke.output,i==prior.size()-1?path:null));
+        }
+        render(path); input.requestFocusInWindow();
+    }
+
+    private void settings() {
+        instrument.panel.cancelDrag();
+        var form=new JPanel(new GridLayout(0,2,8,7));
+        boolean naval=key.model==Machine.Model.M4;
+        var rotors=new ArrayList<JComboBox<String>>();
+        for (int i=0;i<key.order.size();i++) {
+            var box=new JComboBox<>(naval && i==0?new String[]{"Beta","Gamma"}:Arrays.copyOf(ROMAN,naval?8:6));
+            box.setSelectedItem(key.order.get(i));
+            form.add(new JLabel("Ротор "+(i+1)+" слева")); form.add(box); rotors.add(box);
+        }
+        var rings=new JTextField(key.rings); var start=new JTextField(key.start);
+        form.add(new JLabel("Кольца")); form.add(rings);
+        form.add(new JLabel("Стартовые окна")); form.add(start);
+        var thin=new JComboBox<>(new String[]{"B","C"}); thin.setSelectedItem(key.reflector);
+        var pairs=new JTextField(naval?key.plugs:key.reflector,31);
+        if (naval) { form.add(new JLabel("Тонкий рефлектор")); form.add(thin); }
+        form.add(new JLabel(naval?"Штекерные пары":"UKW-D · 13 пар, включая BO")); form.add(pairs);
+        String[] actions={"Применить к сообщению","Отмена"};
+        while (JOptionPane.showOptionDialog(this,form,"Настройки ключа · "+key.model.name(),
+                JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE,null,actions,actions[0])==0) {
+            String wiring=pairs.getText().strip().toUpperCase(Locale.ROOT);
+            var next=new Key(key.model,rotors.stream().map(b->(String)b.getSelectedItem()).toList(),
+                    rings.getText().strip().toUpperCase(Locale.ROOT), start.getText().strip().toUpperCase(Locale.ROOT),
+                    naval?(String)thin.getSelectedItem():wiring,naval?wiring:"");
+            try { next.make(); load(next); return; }
+            catch (IllegalArgumentException bad) { JOptionPane.showMessageDialog(this,bad.getMessage()); }
         }
     }
 
     public static void main(String[] args) {
-        System.setProperty("apple.awt.application.name", "Энигма");
-        SwingUtilities.invokeLater(() -> {
+        System.setProperty("apple.awt.application.name","Энигма");
+        SwingUtilities.invokeLater(()->{
             try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); }
             catch (ReflectiveOperationException | UnsupportedLookAndFeelException ignored) { }
-            var window = new JFrame("Энигма");
-            var app = new Enigma();
-            window.setContentPane(app);
-            window.getRootPane().setDefaultButton(app.run);
+            var window=new JFrame("Энигма");
+            var app=new Enigma(); window.setContentPane(app);
             window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            window.pack();
-            window.setMinimumSize(new Dimension(Math.max(800, window.getWidth()), 560));
-            window.setLocationByPlatform(true);
-            window.setVisible(true);
-            app.input.requestFocusInWindow();
+            var desktop=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            window.setMinimumSize(new Dimension(Math.min(800,desktop.width),Math.min(570,desktop.height)));
+            window.setSize(Math.min(1090,desktop.width),Math.min(800,desktop.height));
+            window.setLocationRelativeTo(null); window.setVisible(true); app.input.requestFocusInWindow();
         });
     }
 }
