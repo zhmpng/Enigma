@@ -25,6 +25,8 @@ public final class Enigma extends JPanel {
     private final JLabel state=label(" ",12), notice=label(" ",13);
     private final Signal signal=new Signal();
     private final JToggleButton kd=new JToggleButton("KD"), m4=new JToggleButton("M4");
+    private final JToggleButton ru=new JToggleButton("M4-РУ");
+    private final JLabel inputHint=label("",11);
     private Key key;
     private Machine machine;
     private String position;
@@ -42,7 +44,7 @@ public final class Enigma extends JPanel {
         var actions=transparent(new FlowLayout(FlowLayout.RIGHT,6,6));
         actions.add(label("Модель",13));
         var group=new ButtonGroup();
-        for (var b:List.of(kd,m4)) { group.add(b); actions.add(b); }
+        for (var b:List.of(kd,m4,ru)) { group.add(b); actions.add(b); }
         var config=button("Настройки ключа"); actions.add(config);
         config.addActionListener(e->settings());
         header.add(actions,BorderLayout.EAST);
@@ -78,20 +80,15 @@ public final class Enigma extends JPanel {
             public void changedUpdate(DocumentEvent e) { edited(); }
         });
         input.addKeyListener(new KeyAdapter() {
-            @Override public void keyPressed(KeyEvent e) {
-                char c=latinKey(e);
-                if (c!=0) { if (instrument.hold(c)) type(c); e.consume(); }
-            }
-            @Override public void keyTyped(KeyEvent e) { if (latinKey(e)!=0) e.consume(); }
-            @Override public void keyReleased(KeyEvent e) {
-                if (e.getKeyCode()>=KeyEvent.VK_A && e.getKeyCode()<=KeyEvent.VK_Z)
-                    instrument.release((char)e.getKeyCode());
-            }
-            private char latinKey(KeyEvent e) {
-                if (e.isMetaDown() || e.isControlDown() || e.isAltDown()) return 0;
+            @Override public void keyTyped(KeyEvent e) {
+                if (e.isMetaDown() || e.isControlDown() || e.isAltDown()) return;
                 char c=Character.toUpperCase(e.getKeyChar());
-                return c>='A' && c<='Z' ? c : 0;
+                if (key.model==Machine.Model.M4_RU && c==' ') c='␣';
+                if (key.model.alphabet().indexOf(c)<0) return;
+                if (instrument.hold(c)) type(c);
+                e.consume();
             }
+            @Override public void keyReleased(KeyEvent e) { instrument.releaseAll(); }
         });
         input.addFocusListener(new FocusAdapter() {
             @Override public void focusLost(FocusEvent e) { instrument.releaseAll(); }
@@ -100,11 +97,14 @@ public final class Enigma extends JPanel {
         reuse.addActionListener(e->reverse());
         kd.addActionListener(e->load(defaults(Machine.Model.KD)));
         m4.addActionListener(e->load(defaults(Machine.Model.M4)));
+        ru.addActionListener(e->load(defaults(Machine.Model.M4_RU)));
         load(defaults(Machine.Model.M4));
     }
 
     private static Key defaults(Machine.Model model) {
         if (model==Machine.Model.KD) return new Key(model,List.of("I","II","III"),"AAA","AAA",Machine.KD_PAIRS,"");
+        if (model==Machine.Model.M4_RU) return new Key(model,List.of("Beta","I","II","III"),
+                "АААА","АААА","B","ЁЯ ЪЬ АМ ВК");
         return new Key(model,List.of("Beta","II","IV","I"),"AAAV","VJNA","B","AT BL DF GJ HM NW OP QY RZ VX");
     }
 
@@ -136,7 +136,7 @@ public final class Enigma extends JPanel {
         var scroll=new JScrollPane(area);
         scroll.setBorder(null); scroll.getViewport().setBackground(PAPER); paper.add(scroll);
         var tools=transparent(new BorderLayout());
-        tools.add(label(title.equals("Ввод")?"Латиница A–Z":"",11),BorderLayout.WEST);
+        if (area==input) tools.add(inputHint,BorderLayout.WEST);
         tools.add(action,BorderLayout.EAST);
         paper.add(tools,BorderLayout.SOUTH);
         return paper;
@@ -178,9 +178,11 @@ public final class Enigma extends JPanel {
     private void resetTape() { tape.clear(); position=key.start; }
     private void load(Key next) {
         key=next; machine=key.make();
-        kd.setSelected(key.model==Machine.Model.KD); m4.setSelected(!kd.isSelected());
-        instrument.configure(key.model.name(),key.order.toArray(String[]::new));
-        instrument.panel.setPairs(key.plugs);
+        kd.setSelected(key.model==Machine.Model.KD); m4.setSelected(key.model==Machine.Model.M4);
+        ru.setSelected(key.model==Machine.Model.M4_RU);
+        inputHint.setText(ru.isSelected()?"А–Я, Ё и пробел":"Латиница A–Z");
+        instrument.configure(key.model,key.order.toArray(String[]::new));
+        instrument.panel.setPairs(key.model,key.plugs);
         resetTape(); edited();
     }
     private void patch(String pairs) {
@@ -190,7 +192,7 @@ public final class Enigma extends JPanel {
     private void turn(int wheel,int delta) {
         String before=position;
         char[] chars=position.toCharArray();
-        chars[wheel]=(char)('A'+Math.floorMod(chars[wheel]-'A'+delta,26));
+        chars[wheel]=key.model.rotate(chars[wheel],delta);
         position=new String(chars);
         clear.setEnabled(true);
         signal.showTrace(List.of());
@@ -210,31 +212,20 @@ public final class Enigma extends JPanel {
     }
 
     private void type(char c) {
-        input.replaceSelection(String.valueOf(c));
+        input.replaceSelection(machine.forDisplay(String.valueOf(c)));
         input.requestFocusInWindow();
     }
-    private static String normalize(String s) {
-        var out=new StringBuilder();
-        for (int i=0;i<s.length();i++) {
-            char c=s.charAt(i);
-            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) continue;
-            if (c>='a' && c<='z') c-='a'-'A';
-            if (c<'A' || c>'Z') throw new IllegalArgumentException("Для ввода используйте латинские буквы A–Z.");
-            out.append(c);
-        }
-        return out.toString();
-    }
     private Stroke strike(Machine config,String start,char c,List<String> path) {
-        int[] w=start.chars().map(k->k-'A').toArray();
+        int[] w=start.chars().map(config.alphabet::indexOf).toArray();
         char out=config.press(c,w,path);
-        return new Stroke(config,start,Machine.letters(w),c,out);
+        return new Stroke(config,start,config.letters(w),c,out);
     }
     private void edited() {
         if (suppress) return;
         String raw=input.getText();
         clear.setEnabled(!raw.isEmpty() || !position.equals(key.start));
         String text;
-        try { text=normalize(raw); }
+        try { text=machine.normalize(raw); }
         catch (IllegalArgumentException ex) {
             output.setText(""); inputCount.setText("—"); outputCount.setText("—"); reuse.setEnabled(false);
             signal.showTrace(List.of()); instrument.display(position,(char)0,(char)0,position);
@@ -257,13 +248,17 @@ public final class Enigma extends JPanel {
     private void render(List<String> path) {
         var out=new StringBuilder(tape.size());
         for (var stroke:tape) out.append(stroke.output);
-        output.setText(out.toString());
-        String n="Букв: "+tape.size();
+        output.setText(machine.forDisplay(out.toString()));
+        String n=(ru.isSelected()?"Знаков: ":"Букв: ")+tape.size();
         inputCount.setText(n); outputCount.setText(n); reuse.setEnabled(!tape.isEmpty());
         if (tape.isEmpty()) {
-            idle(key.model==Machine.Model.M4?"Нажмите клавишу или перетащите штекер между гнёздами.":"Нажмите клавишу машины или введите текст.");
+            idle(key.model.fourRotors()?"Нажмите клавишу или перетащите штекер между гнёздами.":"Нажмите клавишу машины или введите текст.");
         } else {
             var last=tape.get(tape.size()-1);
+            if (machine.alphabet.indexOf(last.input)<0) {
+                idle("Цифры и пунктуация сохраняются без шага роторов.");
+                return;
+            }
             if (path.isEmpty()) {
                 path=new ArrayList<>();
                 strike(last.machine,last.before,last.input,path);
@@ -291,7 +286,7 @@ public final class Enigma extends JPanel {
     private void settings() {
         instrument.panel.cancelDrag();
         var form=new JPanel(new GridLayout(0,2,8,7));
-        boolean naval=key.model==Machine.Model.M4;
+        boolean naval=key.model.fourRotors();
         var rotors=new ArrayList<JComboBox<String>>();
         for (int i=0;i<key.order.size();i++) {
             var box=new JComboBox<>(naval && i==0?new String[]{"Beta","Gamma"}:Arrays.copyOf(ROMAN,naval?8:6));
@@ -306,7 +301,7 @@ public final class Enigma extends JPanel {
         if (naval) { form.add(new JLabel("Тонкий рефлектор")); form.add(thin); }
         form.add(new JLabel(naval?"Штекерные пары":"UKW-D · 13 пар, включая BO")); form.add(pairs);
         String[] actions={"Применить к сообщению","Отмена"};
-        while (JOptionPane.showOptionDialog(this,form,"Настройки ключа · "+key.model.name(),
+        while (JOptionPane.showOptionDialog(this,form,"Настройки ключа · "+key.model,
                 JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE,null,actions,actions[0])==0) {
             String wiring=pairs.getText().strip().toUpperCase(Locale.ROOT);
             var next=new Key(key.model,rotors.stream().map(b->(String)b.getSelectedItem()).toList(),

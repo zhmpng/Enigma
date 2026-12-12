@@ -10,14 +10,14 @@ import javax.swing.*;
 
 /** Physical controls share one coordinate system with the engraved faceplate. */
 final class Instrument extends JPanel {
-    static final String[] ROWS = {"QWERTZUIO", "ASDFGHJK", "PYXCVBNML"};
+    private String[] rows;
+    private final Consumer<Character> press;
     private static final int W = 612, H = 528;
     private static final BufferedImage FRAME = texture(true), METAL = texture(false);
     private final List<Hotspot> controls = new ArrayList<>();
-    private final List<Hotspot> rockers = new ArrayList<>();
     private String windows = "AAA";
     private String[] order = {"I","II","III"};
-    private String model = "KD";
+    private Machine.Model model = Machine.Model.KD;
     private char lamp, lastKey;
     private final BiConsumer<Integer,Integer> turn;
     final PatchPanel panel;
@@ -29,19 +29,39 @@ final class Instrument extends JPanel {
         if (age()>680) ((Timer)e.getSource()).stop();
     });
     private double age() { return (System.nanoTime()-strike)/1_000_000.0; }
-    private int heightDesign() { return model.equals("M4") ? 682 : H; }
+    private int heightDesign() { return model.fourRotors() ? 682 : H; }
     @Override public void removeNotify() { animation.stop(); super.removeNotify(); }
 
     Instrument(Consumer<Character> press, BiConsumer<Integer,Integer> turn, Consumer<String> patch) {
         this.turn = turn;
         setLayout(null);
         setOpaque(false);
-        for (int row = 0; row < ROWS.length; row++) {
-            String letters = ROWS[row];
+        this.press = press;
+        panel=new PatchPanel(patch);
+        add(panel);
+        configure(Machine.Model.KD, order);
+    }
+
+    private int centerX(int count, int i) {
+        int pitch = model==Machine.Model.M4_RU ? 45 : 58;
+        return W/2 - (count-1)*pitch/2 + i*pitch;
+    }
+    private int wheelX(int i) { return W/2 - (order.length-1)*28 + i*56; }
+
+    void configure(Machine.Model model, String[] order) {
+        this.model = model;
+        panel.setVisible(model.fourRotors());
+        this.order = order.clone();
+        rows=model.keyboard();
+        releaseAll();
+        for (var b : controls) remove(b);
+        controls.clear();
+        for (int row = 0; row < rows.length; row++) {
+            String letters = rows[row];
             for (int i = 0; i < letters.length(); i++) {
                 char letter = letters.charAt(i);
                 int x = centerX(letters.length(), i), y = 358 + row * 49;
-                var key = addControl(String.valueOf(letter), x-24, y-24, 48, 48, null);
+                var key = addControl(String.valueOf(letter), x-22, y-22, 44, 44, null);
                 key.getModel().addChangeListener(e -> {
                     if (key.getModel().isPressed() && key.getModel().isArmed()) {
                         if (hold(letter)) press.accept(letter);
@@ -50,27 +70,12 @@ final class Instrument extends JPanel {
                 key.setToolTipText("Ввести " + letter);
             }
         }
-        panel=new PatchPanel(patch);
-        add(panel);
-        configure("KD", order);
-    }
-
-    private static int centerX(int count, int i) { return W/2 - (count-1)*29 + i*58; }
-    private int wheelX(int i) { return W/2 - (order.length-1)*28 + i*56; }
-
-    void configure(String model, String[] order) {
-        this.model = model;
-        panel.setVisible(model.equals("M4"));
-        this.order = order.clone();
-        for (var b : rockers) { remove(b); controls.remove(b); }
-        rockers.clear();
         for (int i = 0; i < order.length; i++) {
             int index = i, x = wheelX(i);
             for (int delta : new int[]{1,-1}) {
                 String name = "Старт ротора " + (i+1) + (delta == 1 ? " вперёд" : " назад");
                 var b = addControl(name, x-23, delta == 1 ? 55 : 96, 46, 41, () -> turn.accept(index, delta));
                 b.setToolTipText(name);
-                rockers.add(b);
             }
         }
         revalidate();
@@ -208,8 +213,8 @@ final class Instrument extends JPanel {
         g.setFont(new Font(Font.MONOSPACED,0,10)); g.setColor(c("c5c6b6"));
         center(g,"Л А М П Ы",W/2,179);
         int k = 0;
-        for (int row=0; row<ROWS.length; row++) {
-            String letters=ROWS[row];
+        for (int row=0; row<rows.length; row++) {
+            String letters=rows[row];
             for (int i=0; i<letters.length(); i++) {
                 char ch = letters.charAt(i);
                 int x=centerX(letters.length(),i);
@@ -239,15 +244,15 @@ final class Instrument extends JPanel {
         double fraction = Math.min(1,age()/145);
         double offset=0;
         if (i<previous.length() && previous.charAt(i)!=letter) {
-            boolean reverse=(letter-'A'+1)%26==previous.charAt(i)-'A';
+            boolean reverse=model.rotate(letter,1)==previous.charAt(i);
             offset=(reverse?20:-20)*(1-fraction);
         }
         Shape clip=g.getClip();
         g.clipRect(x-14,60,24,60);
         g.translate(0,offset);
         g.setFont(new Font(Font.MONOSPACED,0,12)); g.setColor(c("716b5a"));
-        center(g,String.valueOf((char)('A'+Math.floorMod(letter-'A'+1,26))),x-2,75);
-        center(g,String.valueOf((char)('A'+Math.floorMod(letter-'A'-1,26))),x-2,116);
+        center(g,String.valueOf(model.rotate(letter,1)),x-2,75);
+        center(g,String.valueOf(model.rotate(letter,-1)),x-2,116);
         g.setFont(new Font(Font.MONOSPACED,Font.BOLD,22)); g.setColor(c("292a23"));
         center(g,String.valueOf(letter),x-2,100);
         g.translate(0,-offset); g.setClip(clip);

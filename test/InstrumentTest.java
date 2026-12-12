@@ -41,6 +41,27 @@ final class InstrumentTest {
             components(app,JButton.class).stream().filter(b->b.getText().equals("Вывод во ввод"))
                     .findFirst().orElseThrow().doClick();
             MachineTest.same("NCZWVUSXPNYMAAAAAA",output.getText());
+            components(app,JToggleButton.class).stream().filter(b->b.getText().equals("M4-РУ"))
+                    .findFirst().orElseThrow().doClick();
+            input.setText("Съешь ещё!");
+            MachineTest.same("ЫЙШЁПВЫЬВ!",output.getText());
+            var keys=components(app,JButton.class);
+            for (char c:Machine.RUS.toCharArray())
+                MachineTest.same(true,keys.stream().anyMatch(b->String.valueOf(c).equals(b.getText())));
+            keys.stream().filter(b->"Вывод во ввод".equals(b.getText())).findFirst().orElseThrow().doClick();
+            MachineTest.same("СЪЕШЬ ЕЩЁ!",output.getText());
+            input.setText("");
+            keys.stream().filter(b->"Ё".equals(b.getText())).findFirst().orElseThrow().doClick();
+            keys.stream().filter(b->"␣".equals(b.getText())).findFirst().orElseThrow().doClick();
+            MachineTest.same("Ё ",input.getText());
+            // With 12 sockets in each upper row, Ё (paired with Я) moves to Ф.
+            mouse(panel,MouseEvent.MOUSE_PRESSED,529,83);
+            mouse(panel,MouseEvent.MOUSE_RELEASED,45,83);
+            input.setText("");
+            input.setText("ЯЯЯЯЯЯ");
+            var patchedRu=new Machine(Machine.Model.M4_RU,new String[]{"Beta","I","II","III"},
+                    "АААА","АААА","B","ЯФ ЪЬ АМ ВК");
+            MachineTest.same(patchedRu.process(input.getText()).text(),output.getText());
         });
         System.out.println("M4 live patch panel and reversible transcript passed.");
     }

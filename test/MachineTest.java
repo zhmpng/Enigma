@@ -42,6 +42,21 @@ public final class MachineTest {
                 "AAAA", "AAAA", "B", ""));
         rejects(() -> new Machine(Machine.Model.M4, new String[]{"Gamma","I","II","III"},
                 "AAAA", "AAAA", "C", "AB AC"));
+        String[] ruOrder={"Beta","I","II","III"};
+        var ru=new Machine(Machine.Model.M4_RU,ruOrder,"АААА","АААА","B","ЁЯ ЪЬ АМ ВК");
+        same("ЫЙШЁПВЫЬВ!",ru.process("Съешь ещё!").text());
+        same("СЪЕШЬ ЕЩЁ!",ru.process("ЫЙШЁПВЫЬВ!").text());
+        String all="  "+Machine.RUS.replace('␣',' ')+" — 123, «Ё»!\n ";
+        for (String reflector:new String[]{"B","C"}) {
+            var alternate=new Machine(Machine.Model.M4_RU,new String[]{"Gamma","VIII","VII","VI"},
+                    "Ё␣ЙЦ","ЪЯЭЬ",reflector,"␣Ё АЪ");
+            same(all,alternate.process(alternate.process(all).text()).text());
+            same("ЪЯЭЬ",alternate.process("—123!\n").windows());
+        }
+        rejects(()->ru.process("COC"));
+        rejects(()->new Machine(Machine.Model.M4_RU,ruOrder,"AAAA","АААА","B",""));
+        rejects(()->new Machine(Machine.Model.M4_RU,ruOrder,"АААА","АААА","B","ЁЖ ЁА"));
+        System.out.println("M4-RU alphabet, both reflectors and reversible spacing passed.");
         System.out.println("Machine tests passed, including " + cipher.length() + " letters of U-264.");
     }
 }

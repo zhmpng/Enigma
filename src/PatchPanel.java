@@ -9,7 +9,8 @@ import javax.swing.*;
 /** Paired sockets, with position-based cable dynamics in faceplate coordinates. */
 final class PatchPanel extends JComponent {
     static final int W=574, H=176;
-    private static final String[] ROWS=Instrument.ROWS;
+    private Machine.Model model=Machine.Model.M4;
+    private String[] rows=model.keyboard();
     private final List<Cable> cables=new ArrayList<>();
     private final Consumer<String> changed;
     private final Timer physics;
@@ -18,15 +19,15 @@ final class PatchPanel extends JComponent {
     private int settle;
     private Point down;
 
-    private static Point2D.Double socket(char ch) {
-        for (int r=0;r<3;r++) {
-            int k=ROWS[r].indexOf(ch);
-            if (k>=0) return new Point2D.Double(W/2.0+(k-(ROWS[r].length()-1)/2.0)*57,47+36*r);
+    private Point2D.Double socket(char ch) {
+        for (int r=0;r<rows.length;r++) {
+            int k=rows[r].indexOf(ch);
+            if (k>=0) return new Point2D.Double(W/2.0+(k-(rows[r].length()-1)/2.0)*(model==Machine.Model.M4_RU?44:57),47+36*r);
         }
         throw new IllegalArgumentException("Unknown socket");
     }
 
-    private static final class Cable {
+    private final class Cable {
         static final int N=15;
         final double[] x=new double[N], y=new double[N], oldX=new double[N], oldY=new double[N];
         char a,b;
@@ -117,7 +118,9 @@ final class PatchPanel extends JComponent {
         addKeyListener(new KeyAdapter(){
             @Override public void keyPressed(KeyEvent e) {
                 int code=e.getKeyCode();
-                if (code>=KeyEvent.VK_A && code<=KeyEvent.VK_Z) cursor=(char)code;
+                char c=Character.toUpperCase(e.getKeyChar());
+                if (model==Machine.Model.M4_RU && c==' ') c='␣';
+                if (model.alphabet().indexOf(c)>=0) cursor=c;
                 else if (code==KeyEvent.VK_ENTER || code==KeyEvent.VK_SPACE) {
                     if (lifted==null) pick(cursor); else finish(cursor);
                 } else if (code==KeyEvent.VK_ESCAPE) cancelDrag();
@@ -135,7 +138,11 @@ final class PatchPanel extends JComponent {
         return accessibleContext;
     }
 
-    void setPairs(String pairs) {
+    void setPairs(Machine.Model next,String pairs) {
+        model=next;
+        rows=model.keyboard();
+        cursor=rows[0].charAt(0); hover=0;
+        getAccessibleContext().setAccessibleName("Коммутационная панель "+model);
         cables.clear(); lifted=null; origin=0;
         String packed=pairs.replaceAll("(?U)\\s+","");
         for (int i=0;i<packed.length();i+=2) cables.add(new Cable(packed.charAt(i),packed.charAt(i+1)));
@@ -152,7 +159,7 @@ final class PatchPanel extends JComponent {
 
     private char hit(MouseEvent e) {
         double x=e.getX()*(double)W/getWidth(), y=e.getY()*(double)H/getHeight();
-        for (char ch:Machine.ABC.toCharArray()) if (socket(ch).distance(x,y)<15) return ch;
+        for (char ch:model.alphabet().toCharArray()) if (socket(ch).distance(x,y)<15) return ch;
         return 0;
     }
 
@@ -207,8 +214,8 @@ final class PatchPanel extends JComponent {
         g.setColor(new Color(147,149,130));
         g.setFont(new Font(Font.MONOSPACED,0,10));
         g.drawString("Ш Т Е К Е Р Н А Я   П А Н Е Л Ь",18,16);
-        g.drawString("M4",W-32,16);
-        for (char ch:Machine.ABC.toCharArray()) {
+        g.drawString(model.toString(),W-47,16);
+        for (char ch:model.alphabet().toCharArray()) {
             var p=socket(ch); int x=(int)p.x,y=(int)p.y;
             g.setColor(ch==hover || (isFocusOwner() && cursor==ch)?new Color(245,205,127):new Color(150,145,119));
             g.fillOval(x-8,y-7,16,15);
@@ -226,7 +233,7 @@ final class PatchPanel extends JComponent {
             plug(g,c.x[0],c.y[0]); plug(g,c.endX,c.endY);
         }
         g.setFont(new Font(Font.MONOSPACED,Font.BOLD,12));
-        for (char ch:Machine.ABC.toCharArray()) {
+        for (char ch:model.alphabet().toCharArray()) {
             var p=socket(ch);
             int x=(int)p.x,y=(int)p.y;
             g.setColor(new Color(37,41,36)); g.fillRoundRect(x-7,y-23,14,14,3,3);
