@@ -42,6 +42,7 @@ def windows_bundle(runtime, jar):
                     with vendor.open(info) as src, out.open(dest, "w") as dst:
                         shutil.copyfileobj(src, dst)
             out.write(jar, "Enigma/Enigma.jar")
+            out.write(ROOT / "assets" / "enigma.ico", "Enigma/Enigma.ico")
             out.writestr("Enigma/Enigma.cmd", '@echo off\r\nstart "" "%~dp0runtime\\bin\\javaw.exe" -jar "%~dp0Enigma.jar"\r\n')
     print(archive)
 
@@ -70,14 +71,16 @@ def main():
         jars = stage / "jars"
         jars.mkdir()
         subprocess.run([tool("jar"), "--create", "--file", jars / jar.name,
-                        "--main-class", "Enigma", "-C", classes, "."], check=True)
+                        "--main-class", "Enigma", "-C", classes, ".",
+                        "-C", ROOT / "assets", "enigma.png"], check=True)
         shutil.copy2(jars / jar.name, jar)
         print(jar)
         if args.mac:
             runtime = ["--runtime-image", args.mac_runtime.resolve()] if args.mac_runtime else []
             subprocess.run([tool("jpackage"), "--type", "app-image", "--input", jars,
                             "--dest", stage, "--name", "Энигма", "--main-jar", jar.name,
-                            "--mac-package-identifier", "local.enigma.simulator", *runtime], check=True)
+                            "--mac-package-identifier", "local.enigma.simulator",
+                            "--icon", ROOT / "assets" / "enigma.icns", *runtime], check=True)
             archive = BUILD / "Enigma-macOS.zip"
             subprocess.run(["ditto", "-c", "-k", "--keepParent", stage / "Энигма.app", archive], check=True)
             print(archive)

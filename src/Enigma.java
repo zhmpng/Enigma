@@ -318,6 +318,15 @@ public final class Enigma extends JPanel {
             try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); }
             catch (ReflectiveOperationException | UnsupportedLookAndFeelException ignored) { }
             var window=new JFrame("Энигма");
+            var iconResource=Enigma.class.getResource("/enigma.png");
+            if (iconResource!=null) {
+                Image icon=new ImageIcon(iconResource).getImage();
+                window.setIconImage(icon);
+                if (Taskbar.isTaskbarSupported()) {
+                    Taskbar taskbar=Taskbar.getTaskbar();
+                    if (taskbar.isSupported(Taskbar.Feature.ICON_IMAGE)) taskbar.setIconImage(icon);
+                }
+            }
             var app=new Enigma(); window.setContentPane(app);
             window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             var desktop=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
