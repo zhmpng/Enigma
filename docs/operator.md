@@ -7,7 +7,8 @@
 | Что у вас есть | Как открыть |
 | --- | --- |
 | Комплект для macOS на Apple Silicon | Распакуйте ZIP и откройте **Энигма.app**. Среда Java входит в комплект. |
-| Комплект для Windows x64 | Извлеките **весь** ZIP в одну папку и запустите **Enigma.cmd**. Папка runtime должна остаться рядом. |
+| Установщик для Windows x64 | Откройте **Enigma-Setup.exe**. Выберите, нужен ли ярлык на рабочем столе. После установки откройте «Энигму» через меню «Пуск». Java входит в комплект. |
+| Переносимая версия для Windows x64 | Распакуйте **Enigma-Windows-x64.zip** целиком и запустите **Enigma.exe**. Храните рядом с ним **Enigma.jar** и папку **runtime**. |
 | Enigma.jar и Java 17+ | Выполните <code>java -jar Enigma.jar</code>. Подходит в том числе для Mac с Intel и совместимой Java. |
 | Только исходники репозитория | Выполните две команды из раздела «Сборка» ниже. |
 
@@ -39,6 +40,16 @@ python3 build.py
 java -jar build/Enigma.jar
 ```
 
-В Windows для первой команды подойдёт `py -3 build.py`. Сборка запускает проверки алгоритма и интерфейса. Для macOS параметр `--mac` запускает jpackage на Mac; `--mac-runtime /путь/к/Contents/Home` позволяет вложить подготовленную JRE. Параметр `--windows-runtime путь/к/Temurin-Windows-x64-jre.zip` собирает переносимый комплект Windows. [Сценарий сборки](../build.py)
+В Windows для первой команды подойдёт `py -3 build.py`. Сборка запускает проверки алгоритма и интерфейса. Для macOS параметр `--mac` запускает jpackage на Mac. Параметр `--mac-runtime /путь/к/Contents/Home` позволяет вложить подготовленную JRE.
+
+### Сборка для Windows x64
+
+Добавьте в PATH инструменты MinGW-w64 (`x86_64-w64-mingw32-gcc` и `x86_64-w64-mingw32-windres`) и NSIS 3 (`makensis`). Скачайте ZIP с Temurin JRE 17 для Windows x64 и укажите путь к нему.
+
+```sh
+python3 build.py --windows-runtime путь/к/Temurin-Windows-x64-jre.zip
+```
+
+В папке `build` появятся установщик **Enigma-Setup.exe** и переносимый архив **Enigma-Windows-x64.zip**. Оба содержат один и тот же графический файл запуска с иконкой «Энигмы». [Сценарий сборки](../build.py)
 
 **[Начать с подлинной радиограммы →](radio.md#u264)**
