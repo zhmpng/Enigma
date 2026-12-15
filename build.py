@@ -24,8 +24,7 @@ def compile_java(source, destination, *extra):
                     "-d", destination, *sorted(source.glob("*.java"))], check=True)
 
 
-def windows_bundle(runtime, jar):
-    archive = BUILD / "Enigma-Windows-x64.zip"
+def extract_windows_runtime(runtime, destination):
     # Preserve the vendor's complete runtime, including native DLLs and licenses.
     with ZipFile(runtime) as vendor:
         launchers = [n for n in vendor.namelist() if n.endswith("/bin/javaw.exe")]
@@ -35,16 +34,49 @@ def windows_bundle(runtime, jar):
         release = vendor.read(prefix + "release").decode()
         if 'OS_ARCH="x86_64"' not in release or 'OS_NAME="Windows"' not in release:
             raise ValueError("Expected a Windows x64 runtime")
-        with ZipFile(archive, "w", ZIP_DEFLATED) as out:
-            for info in vendor.infolist():
-                if info.filename.startswith(prefix) and not info.is_dir():
-                    dest = "Enigma/runtime/" + info.filename[len(prefix):]
-                    with vendor.open(info) as src, out.open(dest, "w") as dst:
-                        shutil.copyfileobj(src, dst)
-            out.write(jar, "Enigma/Enigma.jar")
-            out.write(ROOT / "assets" / "enigma.ico", "Enigma/Enigma.ico")
-            out.writestr("Enigma/Enigma.cmd", '@echo off\r\nstart "" "%~dp0runtime\\bin\\javaw.exe" -jar "%~dp0Enigma.jar"\r\n')
-    print(archive)
+        for info in vendor.infolist():
+            if not info.filename.startswith(prefix) or info.is_dir():
+                continue
+            relative = info.filename[len(prefix):]
+            if any(part in ("", ".", "..") for part in relative.split("/")) or any(
+                    char in relative for char in '\\:$"*?\r\n'):
+                raise ValueError(f"Invalid runtime path: {relative!r}")
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with vendor.open(info) as src, target.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def windows_bundle(runtime, jar, stage):
+    source = ROOT / "windows"
+    app = stage / "Enigma"
+    extract_windows_runtime(runtime, app / "runtime")
+    shutil.copy2(jar, app)
+    resources = stage / "launcher.o"
+    subprocess.run(["x86_64-w64-mingw32-windres", "-c", "65001", "launcher.rc",
+                    "-O", "coff", "-o", resources], cwd=source, check=True)
+    subprocess.run(["x86_64-w64-mingw32-gcc", "-Os", "-s", "-municode", "-mwindows",
+                    "launcher.c", resources, "-o", app / "Enigma.exe"], cwd=source, check=True)
+
+    # Delete only the files shipped in this build. Leave unrelated user files intact.
+    archive = stage / "Enigma-Windows-x64.zip"
+    with ZipFile(archive, "w", ZIP_DEFLATED) as out, (stage / "remove-files.nsh").open(
+            "w", encoding="utf-8-sig") as uninstall:
+        for path in sorted(app.rglob("*"), reverse=True):
+            relative = path.relative_to(app).as_posix().replace("/", "\\")
+            if path.is_file():
+                out.write(path, path.relative_to(stage))
+                uninstall.write(f'Delete "$INSTDIR\\{relative}"\n')
+            else:
+                uninstall.write(f'RMDir "$INSTDIR\\{relative}"\n')
+
+    shutil.copy2(ROOT / "assets" / "enigma.ico", stage)
+    shutil.copy2(source / "setup.nsi", stage)
+    option = "/" if os.name == "nt" else "-"
+    subprocess.run(["makensis", option + "INPUTCHARSET", "UTF8", option + "V2",
+                    "setup.nsi"], cwd=stage, check=True)
+    for artifact in (archive, stage / "Enigma-Setup.exe"):
+        print(artifact.replace(BUILD / artifact.name))
 
 
 def main():
@@ -85,7 +117,7 @@ def main():
             subprocess.run(["ditto", "-c", "-k", "--keepParent", stage / "Энигма.app", archive], check=True)
             print(archive)
         if args.windows_runtime:
-            windows_bundle(args.windows_runtime, jar)
+            windows_bundle(args.windows_runtime, jar, stage)
 
 
 if __name__ == "__main__":
